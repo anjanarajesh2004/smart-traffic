@@ -1,0 +1,114 @@
+#include <Arduino.h>
+#include <Adafruit_Fingerprint.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+
+#include "soc/soc.h"
+#include "soc/rtc_cntl_reg.h"
+
+/* ================= OLED CONFIG ================= */
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+/* ================= Fingerprint ================= */
+HardwareSerial fingerSerial(1);
+Adafruit_Fingerprint finger(&fingerSerial);
+
+/* ================= Prototypes ================= */
+uint8_t enrollFingerprint(uint8_t id);
+void oledLog(const String &msg);
+
+/* ================= Setup ================= */
+void setup() {
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+
+  Serial.begin(115200);
+  delay(1000);
+
+  // I2C init
+  Wire.begin(21, 22);
+
+  // OLED init
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C)) {
+    Serial.println("OLED failed");
+    while (1);
+  }
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+
+  oledLog("ESP32 Booted");
+
+  // Fingerprint UART
+  fingerSerial.begin(57600, SERIAL_8N1, 27, 26);
+
+  if (finger.verifyPassword()) {
+    oledLog("Fingerprint OK");
+  } else {
+    oledLog("Fingerprint ERROR");
+    while (1);
+  }
+}
+
+/* ================= Loop ================= */
+void loop() {
+  oledLog("Enter ID via\nSerial (1-127)");
+
+  while (!Serial.available());
+  uint8_t id = Serial.parseInt();
+
+  oledLog("Enrolling ID:\n" + String(id));
+  enrollFingerprint(id);
+
+  delay(3000); // Pause before next enrollment
+}
+
+/* ================= Enrollment ================= */
+uint8_t enrollFingerprint(uint8_t id) {
+  int p = -1;
+
+  oledLog("Place finger");
+  while (p != FINGERPRINT_OK) {
+    p = finger.getImage();
+  }
+
+  finger.image2Tz(1);
+  oledLog("Remove finger");
+  delay(2000);
+
+  while (finger.getImage() != FINGERPRINT_NOFINGER);
+
+  oledLog("Place SAME\nfinger again");
+  while (finger.getImage() != FINGERPRINT_OK);
+
+  finger.image2Tz(2);
+
+  if (finger.createModel() != FINGERPRINT_OK) {
+    oledLog("Finger mismatch");
+    return p;
+  }
+
+  if (finger.storeModel(id) == FINGERPRINT_OK) {
+    oledLog("Stored!\nID: " + String(id));
+  } else {
+    oledLog("Store failed");
+  }
+
+  return p;
+}
+
+/* ================= OLED LOG ================= */
+void oledLog(const String &msg) {
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println(msg);
+  display.display();
+
+  // Optional Serial mirror (keep for safety)
+  Serial.println(msg);
+}

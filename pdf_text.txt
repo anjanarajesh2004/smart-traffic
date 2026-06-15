@@ -1,0 +1,558 @@
+IoT-Enabled Smart Traffic Management System Using
+Computer Vision (YOLOv8)
+Abstract
+Urban traffic congestion remains one of the most pressing challenges facing modern cities, contributing to
+economic losses, environmental pollution, and delayed emergency response. This paper presents an IoT-Enabled
+Smart Traffic Management System leveraging real-time computer vision for dynamic signal control and
+emergency vehicle prioritization. The system operates in two phases: Phase 1 deploys a YOLOv8 Nano model
+trained on an Indian vehicle dataset to perform real-time vehicle counting via a webcam, dynamically adjusting
+traffic signal timings based on traffic density. Phase 2 extends the system with a YOLOv8 Small model for
+emergency vehicle (ambulance) detection on a custom toy dataset, implementing a signal override mechanism
+that grants immediate green-lane clearance to emergency vehicles. The system architecture combines a FastAPI
+backend, a browser-based frontend with live bounding-box overlays, and is designed for deployment on edge IoT
+hardware including Raspberry Pi with Pi Camera, IR sensors, and LED matrix displays. Experimental results
+demonstrate a mAP50-95 of 0.641 for general vehicle detection and 0.96 for emergency vehicle detection,
+validating the feasibility of real-time, adaptive traffic management at intersection scales.
+Keywords: YOLOv8, Traffic Management, Computer Vision, IoT, Emergency Vehicle Detection, Smart City, Object
+Detection, Adaptive Signal Control
+1. Introduction & Motivation
+1.1 Problem Statement
+Traditional traffic signal systems operate on fixed-timer cycles that are pre-programmed without consideration for
+real-time traffic conditions. This rigid approach creates several critical problems:
+1. Inefficient Traffic Flow — Fixed timers cause unnecessarily long red phases during low-traffic periods and
+insufficiently short green phases during peak hours, leading to congestion buildup.
+2. Delayed Emergency Response — Emergency vehicles (ambulances, fire engines) are forced to navigate
+through red signals and congested intersections, losing precious minutes during life-threatening situations.
+Studies indicate that a one-minute delay in emergency response can reduce survival rates by 7–10%.
+3. Environmental Impact — Idle vehicles at poorly-timed signals contribute to increased fuel consumption and
+carbon emissions.
+4. Scalability of Manual Interventions — Deploying traffic police at every intersection for manual override is
+neither scalable nor cost-effective.
+1.2 Motivation
+The convergence of three technological advancements motivates this work:
+Edge-Capable Deep Learning — Models like YOLOv8 Nano achieve real-time inference on low-power devices
+(Raspberry Pi, Jetson Nano), making deployment at every intersection economically viable.
+IoT Infrastructure — Low-cost sensors (cameras, IR sensors), microcontrollers (Raspberry Pi), and LED
+display modules enable end-to-end smart intersection systems for under ₹ 5,000 per unit.
+Urgent Urban Need — Indian cities face some of the world's worst traffic congestion, with Mumbai and
+Bangalore ranking in the global top 10 for average commute times.
+This system directly addresses these problems by replacing fixed timers with vision-driven, density-aware signal
+control and adding an automatic emergency vehicle priority lane mechanism.
+1.3 Objectives
+1. Develop a real-time vehicle detection and counting system using YOLOv8.
+2. Implement adaptive traffic signal timing based on detected vehicle density.
+3. Detect emergency vehicles and override normal signal cycles to provide immediate green-lane clearance.
+4. Design the system for deployment on cost-effective IoT edge hardware.
+5. Provide a web-based monitoring dashboard for real-time visualization.
+2. Key Contributions / Novelty
+This project makes the following novel contributions:
+#Contribution Description
+1Dual-Phase
+Detection
+ArchitectureA two-model pipeline where Phase 1 handles general traffic flow optimization and Phase 2 handles
+emergency vehicle prioritization — each model optimized for its specific task (Nano for speed,
+Small for accuracy).
+2Density-Adaptive
+Signal TimingUnlike binary systems that simply detect "vehicles present/absent," this system implements a
+multi-tier green duration algorithm that allocates 10s for light traffic (<5 vehicles) and 20s for
+heavy traffic ( ≥ 5 vehicles), with a 10s red counting window.
+3Emergency Override
+with Driver AlertA complete emergency response pipeline: detect ambulance →  override signal to green →  display
+LED alert ("Emergency Vehicle Approaching – Clear Lane") →  verify ambulance exit via IR sensor →
+resume normal cycle.
+4IoT-Edge
+Deployment DesignThe entire system is architected for Raspberry Pi deployment with Pi Camera, making it a sub-
+₹5,000 per-intersection solution — orders of magnitude cheaper than commercial ATCS systems.
+5Real-Time Web
+DashboardA browser-based monitoring interface with live webcam feed, bounding-box overlays, per-class
+vehicle counts, and a visual traffic signal simulation with countdown timer.
+3. Related Work
+#System / Paper Approach Limitation Addressed by Our System
+1YOLO-Based Traffic
+Detection (Redmon et
+al., 2016)Original YOLO framework for real-time
+object detection. Established single-
+pass detection paradigm.YOLOv8 provides significantly improved accuracy
+(mAP) and inference speed over the original YOLO,
+especially at nano scale for edge devices.
+2Google's Green Light
+Project (2023)Uses aggregate traffic data and AI to
+optimize signal timing across city-
+scale intersections via cloud analytics.Requires city-level data infrastructure; our system
+operates independently at each intersection using
+local camera feeds — no cloud dependency.
+3SCATS (Sydney
+Coordinated Adaptive
+Traffic System)Inductive loop sensors embedded in
+roads detect vehicle presence and
+adjust signal timing.Loop sensors cannot distinguish vehicle types (cars
+vs. ambulances); our computer vision approach
+enables class-specific detection and emergency
+override.
+4Emergency Vehicle
+Preemption Systems
+(Opticom, 3M)Use infrared/radio emitters on
+emergency vehicles and receivers at
+intersections to trigger green signals.Requires special hardware on every emergency
+vehicle; our system detects ambulances visually — no
+modifications to ambulances needed.
+5Edge AI Traffic
+Systems (NVIDIA
+Metropolis)Edge computing platform for smart
+city video analytics using Jetson
+devices.NVIDIA Jetson hardware costs ₹ 30,000– ₹ 50,000+;
+our Raspberry Pi-based solution achieves similar
+functionality at 1/10th the cost for intersection-scale
+deployments.
+4. System Architecture
+4.1 High-Level Architecture
+The system follows a modular, layered architecture comprising four logical layers:
+┌─────────────────────────────────────────────────────────────────┐
+│                      PRESENTATION LAYER                         │
+│   Browser UI (index.html + style.css)                           │
+│   ┌──────────────────┐   ┌──────────── ──────┐                     │
+│   │ Live Video Feed  │   │  Signal Dashboard │                     │
+│   │ + Bounding Boxes │   │  + Vehicle Counts │                     │
+│   └──────────────────┘   └──────────── ──────┘                     │
+├─────────────────────────────────────────────────────────────────┤
+│                      APPLICATION LAYER                          │
+│   FastAPI Server (app.py)                                       │
+│   ┌──────────────┐  ┌──────────────┐  ┌────────────────────┐       │
+│   │ /predict/    │  │  /signal_     │  │  signal_cycle()     │       │
+│   │ (POST)       │  │  status (GET) │  │  (background thread) │       │
+│   └──────────────┘  └──────────────┘  └────────────────────┘       │
+├─────────────────────────────────────────────────────────────────┤
+│                      DETECTION LAYER                            │
+│   YOLOv8 Models (Ultralytics)                                   │
+│   ┌─────────────────────┐   ┌───────── ─────────────┐              │
+│   │ traffic_best.pt     │   │  best.pt              │              │
+│   │ (Nano, 6MB)         │   │  (Small, 22MB)        │              │
+│   │ Phase 1: Traffic    │   │  Phase 2: Emergency   │              │
+│   └─────────────────────┘   └───────── ─────────────┘              │
+├─────────────────────────────────────────────────────────────────┤
+│                      HARDWARE / IoT LAYER                       │
+│   ┌──────────┐  ┌──────────┐  ┌──────── ──┐  ┌──────────────────┐   │
+│   │ Pi Camera │  │  IR Sensor │  │  LED      │  │  Raspberry Pi     │   │
+│   │          │  │ (exit     │  │  Matrix / │  │  (Edge Processor) │   │
+│   │          │  │  verify)  │  │  Display  │  │                   │   │
+│   └──────────┘  └──────────┘  └──────── ──┘  └──────────────────┘   │
+└─────────────────────────────────────────────────────────────────┘
+4.2 Block Diagram
+AI Traffic Control System Block Diagram
+4.3 Data Flow
+Video FrameBase64 JPEG
+every 3sImage Array
+Predictions
+Update Read Compute Duration
+GET /signal_statusRenderPi Camera / W ebcam Browser (JavaScript)FastAPI /predict/YOLOv8 Model
+Global State
+(vehicle_counts)signal_cycle() Thread
+Signal State
+(Red/Green/Y ellow)Dashboard UI
++ Bounding Boxes
+Data Flow Description:
+1. The browser captures a video frame from the webcam every 3 seconds.
+2. The frame is encoded as Base64 JPEG and sent via POST /predict/ to the FastAPI server.
+3. The server decodes the image, runs it through YOLOv8, and returns bounding box predictions.
+4. Vehicle counts are updated in a thread-safe global state (protected by a threading.Lock).
+5. A background thread (signal_cycle()) reads the vehicle counts and runs the adaptive signal timing
+algorithm in a continuous loop.
+6. The browser polls GET /signal_statusevery 1 second to update the signal color, countdown, and vehicle
+count display.
+4.4 Phase 2: Emergency Override Data Flow
+Continuous
+Class 0 Detected?
+No Yes
+Ambulance ExitedStill P resentCamera Feed
+YOLOv8 Small
+(Emergency Detection)
+Emergency
+Vehicle?
+Normal Signal Cycle
+(Phase 1 Logic)10s W arning Alert
+(LED Display)
+Override Signal
+to GREEN
+LED: 'Emergency V ehicle
+Approaching - Clear Lane'
+IR Sensor / Camera
+Monitors Exit
+Resume Normal Cycle
+5. Methodology / Algorithm Description
+5.1 Object Detection: YOLOv8
+YOLOv8 (You Only Look Once, version 8) by Ultralytics is a state-of-the-art, real-time object detection
+framework. It employs a single-pass neural network architecture that simultaneously predicts bounding boxes,
+class probabilities, and confidence scores for all objects in an image.
+Why YOLOv8?
+Real-time performance: Capable of 30+ FPS on edge devices (Nano variant).
+High accuracy: Achieves competitive mAP on COCO benchmarks.
+Multiple model sizes: Nano (n), Small (s), Medium (m), Large (l), Extra-Large (x) — allowing optimization for
+the speed/accuracy tradeoff.
+Built-in training pipeline: Simplified training with automatic augmentation, learning rate scheduling, and early
+stopping.
+5.2 Phase 1: Adaptive Signal Control Algorithm
+The traffic signal control algorithm follows a three-phase loop:
+┌──────────────────────────────────────────────────────────┐
+│                    SIGNAL CYCLE LOOP                      │
+│                                                          │
+│  ┌─────────────────────────────────────┐                  │
+│  │    RED PHASE (10 seconds)           │                  │
+│  │    - Signal displays RED            │                  │
+│  │    - Camera captures frames         │                  │
+│  │    - YOLOv8 counts vehicles         │                  │
+│  │    - Dashboard shows live counts    │                  │
+│  └─────────────────┬───────────────────┘                  │
+│                    │                                      │
+│                    ▼                                      │
+│  ┌─────────────────────────────────────┐                  │
+│  │    DECISION LOGIC                   │                  │
+│  │    total_vehicles = Σ (counts)       │                  │
+│  │                                     │                  │
+│  │    if total == 0:                   │                  │
+│  │        →  Skip green, loop to RED   │                  │
+│  │    elif total < 5:                  │                  │
+│  │        →  green_duration = 10s      │                  │
+│  │    else (total == 5):              │                  │
+│  │        →  green_duration = 20s      │                  │
+│  └─────────────────┬───────────────────┘                  │
+│                    │                                      │
+│                    ▼                                      │
+│  ┌─────────────────────────────────────┐                  │
+│  │    GREEN PHASE (10s or 20s)         │                  │
+│  │    - Signal displays GREEN          │                  │
+│  │    - Vehicles proceed               │                  │
+│  └─────────────────┬───────────────────┘                  │
+│                    │                                      │
+│                    ▼                                      │
+│  ┌─────────────────────────────────────┐                  │
+│  │    YELLOW PHASE (3 seconds)         │                  │
+│  │    - Signal displays YELLOW         │                  │
+│  │    - Warning before RED             │                  │
+│  └─────────────────┬───────────────────┘                  │
+│                    │                                      │
+│                    └─────  Loop back to RED ──────────────│
+└──────────────────────────────────────────────────────────┘
+Algorithm (Pseudocode):
+YELLOW_DURATION = 3   # seconds
+RED_COUNTING_DURATION = 10   # seconds
+while True:
+    # Phase 1: RED — Count vehicles
+    signal = RED
+    wait(RED_COUNTING_DURATION)  # 10 seconds for counting
+    total_vehicles = sum(vehicle_counts)
+    # Phase 2: Decide green duration
+    if total_vehicles == 0:
+        green_duration = 0  # Skip green entirely
+    elif total_vehicles < 5:
+        green_duration = 10  # Light traffic
+    else:
+        green_duration = 20  # Heavy traffic
+    # Phase 3: GREEN (if vehicles detected)
+    if green_duration > 0:
+        signal = GREEN
+        wait(green_duration)
+        signal = YELLOW
+        wait(YELLOW_DURATION)  # 3 second warning
+    # Loop back to RED
+5.3 Phase 2: Emergency Vehicle Override Algorithm
+# Emergency Override Logic (Phase 2 Extension)
+while camera_active:
+    detections = yolov8_small.detect(frame)
+    if "Emergency Vehicle" in detections:  # Class 0
+        # Step 1: Alert drivers
+        led_display(" ⚠  EMERGENCY VEHICLE APPROACHING – CLEAR LANE")
+        wait(10)  # 10-second warning
+        # Step 2: Override signal to GREEN for ambulance lane
+        signal = GREEN
+        # Step 3: Monitor ambulance exit
+        while not ir_sensor.ambulance_exited():
+            continue
+        # Step 4: Resume normal cycle
+        signal = RED
+        resume_normal_cycle()
+5.4 Detection Logic (detect.py)
+The standalone detection script (detect.py) implements real-time webcam-based detection with visual
+dashboard overlay:
+Loads the Phase 2 model (best.pt) with 9 classes including Emergency Vehicle (Class 0).
+Applies a confidence threshold of 0.5 to filter weak detections.
+Color-codes bounding boxes: Red for emergency vehicles (with "ALERT" prefix), Green for normal vehicles.
+Renders a real-time dashboard overlay showing normal vehicle count and emergency vehicle count.
+6. Implementation Details
+6.1 Software Stack
+Component Technology Purpose
+Backend Server FastAPI (Python) REST API for image prediction and signal status
+YOLO Framework Ultralytics YOLOv8 Object detection model training and inference
+Image Processing OpenCV, Pillow, NumPy Image decoding, manipulation, and array conversion
+Frontend HTML5 + CSS3 + JavaScriptLive video feed, bounding box rendering, signal dashboard
+Training Platform Google Colab (GPU) Model training with GPU acceleration
+Dataset ManagementRoboflow Dataset annotation, augmentation, and export
+Server Runtime Uvicorn (ASGI) Production-grade async server for FastAPI
+6.2 Dependencies
+fastapi
+uvicorn
+pydantic
+python-multipart
+Pillow
+numpy
+opencv-python-headless
+ultralytics
+6.3 Hardware Components (IoT Deployment)
+Component Specification Role
+Raspberry Pi 4 4GB RAM, Quad-core ARM Cortex-A72Edge compute unit for running YOLOv8 inference
+Pi Camera Module v28MP, 1080p @ 30fps Primary video capture for vehicle detection
+IR Sensor HC-SR501 or equivalent Detects ambulance exit from intersection (Phase 2)
+LED Matrix / DisplayMAX7219 or OLED display Displays emergency alert messages to drivers
+Traffic Signal LEDsRed, Yellow, Green LEDs Physical traffic signal control via GPIO
+Power Supply 5V, 3A USB-C Powers the Raspberry Pi and peripherals
+6.4 Circuit Design
+Circuit Diagram for IoT Traffic Management System
+6.5 Training Details
+Phase 1: Indian Vehicle Dataset (General Traffic)
+Parameter Value
+Model Variant YOLOv8 Nano (yolov8n.pt)
+Dataset Source Roboflow (Indian vehicle dataset)
+Number of Classes 9 (various vehicle types)
+Training Epochs 50
+Image Size 640 × 640
+Batch Size 8
+Pretrained Weights Yes (COCO pretrained)
+Run Name indian_vehicle_yolov8
+Output Model traffic_best.pt (6 MB)
+Platform Google Colab (GPU)
+Phase 2: Emergency Vehicle Dataset (Toy Dataset)
+Parameter Value
+Model Variant YOLOv8 Small (yolov8s.pt)
+Dataset Source Custom toy vehicle dataset (labeled via Roboflow)
+Number of Classes 9 (including Emergency Vehicle as Class 0)
+Training Epochs 100
+Image Size 640 × 640
+Batch Size 16
+Pretrained Weights Yes (COCO pretrained)
+Run Name toy_traffic_model
+Output Model best.pt (22 MB)
+Platform Google Colab (GPU)
+6.6 File Structure
+traffic_detection/
+├── app.py                      # FastAPI server with signal logic
+├── detect.py                   # Standalone webcam detection script
+├── index.html                  # Browser UI for live detection
+├── requirements.txt            # Python dependencies
+├── webcam.py                   # Basic webcam test utility
+├── prepare_dataset.py          # Dataset preparation script
+├── traffic_best.pt             # Phase 1 model (6 MB, Nano)
+├── best.pt                     # Phase 2 model (22 MB, Small)
+├── static/
+│   └── style.css               # Dashboard styles
+├── documents/
+│   ├── AI traffic block diagram.png
+│   ├── activity diagram.png
+│   ├── class diagram.png
+│   ├── collaboration diagram.png
+│   ├── Interaction diagram.png
+│   ├── sequence diagaram.png
+│   ├── use case.png
+│   └── circuit diagram.jpg
+├── traffic.ipynb               # Phase 1 training notebook
+└── traffic_detection.ipynb     # Phase 2 training notebook
+7. Experimental Results
+7.1 Phase 1 Results: Indian Vehicle Detection (YOLOv8 Nano)
+Training Progress
+The model was trained for 50 epochs on the Indian Vehicle Detection dataset (9,162 training images, 952
+validation images) using Google Colab with a Tesla T4 GPU. Training completed in 2.473 hours.
+Phase 1 Training Curves — mAP and Loss over 50 epochs
+Key observations from the training curves:
+mAP@50 reached 0.898 by epoch 50, with most gains achieved by epoch 25.
+mAP@50-95 plateaued at 0.641, indicating that fine-grained localization accuracy is harder to improve.
+Box loss decreased steadily from 1.216 to 0.666, showing consistent learning.
+Classification loss dropped dramatically from 2.319 to 0.450, with the sharpest descent in the first 10 epochs.
+Final Validation Metrics (Best Model)
+Metric Value
+Precision (P) 0.908
+Recall (R) 0.831
+mAP@50 0.899
+mAP@50-95 0.641
+Model Parameters 3,007,013
+Model GFLOPs 8.1
+Inference Speed 2.2ms/image (Tesla T4)
+Training Duration 2.473 hours (50 epochs)
+Per-Class Performance
+Class ImagesInstances PrecisionRecallmAP@50 mAP@50-95
+Auto-Rickshaw 119 138 0.870 0.804 0.883 0.638
+Bike 195 278 0.955 0.817 0.915 0.549
+Bus 202 307 0.939 0.749 0.863 0.603
+Car 177 300 0.936 0.883 0.944 0.638
+HCV 146 195 0.888 0.853 0.891 0.529
+LCV 40 42 0.863 0.810 0.835 0.707
+Toto 137 162 0.907 0.901 0.965 0.820
+All Classes 952 1,422 0.908 0.831 0.899 0.641
+Phase 1 Per-Class Detection Performance
+Observations:
+- Toto achieved the highest mAP@50-95 (0.820) due to its distinctive three-wheeled design.
+- Bike had the lowest mAP@50-95 (0.549), likely due to smaller object size and occlusion.
+- Car achieved the best recall (0.883) with the largest instance count (300).
+- LCV performed surprisingly well (mAP@50-95: 0.707) despite having only 42 training instances.
+Phase 1 Confusion Matrix
+Phase 1 Confusion Matrix — Indian Vehicle Detection
+The confusion matrix shows strong diagonal dominance, indicating good class separation. The most
+common misclassifications occur between visually similar vehicle categories (e.g., HCV ↔  Bus, Auto-
+Rickshaw ↔  Toto).
+7.2 Phase 2 Results: Emergency Vehicle Detection (YOLOv8 Small)
+Training Progress
+The model was trained for 100 epochs on 16 validation images with 30 instances on Google Colab with a Tesla T4
+GPU. Training completed in 0.670 hours.
+Phase 2 Training Curves — mAP and Loss over 100 epochs
+Key observations from the training curves:
+mAP@50 reached 0.927 by just epoch 4, showing extremely rapid convergence on the toy dataset.
+mAP@50-95 stabilized above 0.95 from epoch 50 onwards, reaching a peak of 0.96.
+A notable loss drop occurs at epoch 91 when mosaic augmentation was disabled — both box and
+classification losses dropped significantly (box: 0.174 → 0.111, cls: 0.139 → 0.105).
+The model converged much faster than Phase 1 due to the smaller, more controlled dataset.
+Final Validation Metrics (Best Model)
+Metric Value
+Precision (P) 0.980
+Recall (R) 0.935
+mAP@50 0.971
+mAP@50-95 0.960
+Model Parameters 11,129,067
+Model GFLOPs 28.5
+Inference Speed 4.0ms/image (Tesla T4)
+Training Duration 0.670 hours (100 epochs)
+Per-Class Performance
+Class ImagesInstancesPrecisionRecallmAP@50mAP@50-95
+Emergency Vehicle 1 1 1.000 1.000 0.995 0.995
+Vehicle 1 3 3 0.978 1.0000.995 0.895
+Vehicle 2 2 2 0.964 1.0000.995 0.995
+Vehicle 3 4 4 1.000 1.0000.995 0.995
+Vehicle 4 5 5 0.981 1.0000.995 0.995
+Vehicle 5 5 5 0.977 1.0000.995 0.995
+Vehicle 6 4 5 1.000 0.7450.865 0.865
+Vehicle 7 2 2 0.963 1.0000.995 0.995
+Vehicle 8 2 3 0.961 0.6670.913 0.913
+All Classes 16 30 0.980 0.935 0.971 0.960
+Phase 2 Per-Class Detection Performance
+Observations:
+- Emergency Vehicle achieved perfect precision and recall (1.000/1.000) — critical for the safety-critical
+override use case.
+- Vehicle 6 and Vehicle 8 had lower recall (0.745 and 0.667), indicating occasional missed detections —
+likely due to visual similarity with other classes.
+- Most classes achieved near-perfect mAP@50 (0.995), demonstrating excellent detection on the controlled
+dataset.
+Phase 2 Confusion Matrix
+Phase 2 Confusion Matrix — Toy Vehicle & Emergency Detection
+The confusion matrix shows near-perfect classification for most classes. The only notable misclassifications
+are for Vehicle 6 and Vehicle 8, which occasionally get confused with neighboring vehicle classes.
+7.3 Phase Comparison
+Side-by-side mAP@50-95 training progress — Phase 1 vs Phase 2
+Comparative Summary
+Metric Phase 1 (Nano) Phase 2 (Small)
+Model Size 6.3 MB 22.5 MB
+Parameters 3,007,013 11,129,067
+GFLOPs 8.1 28.5
+Inference Speed 2.2 ms/img 4.0 ms/img
+mAP@50 0.899 0.971
+mAP@50-95 0.641 0.960
+Precision 0.908 0.980
+Recall 0.831 0.935
+Dataset Size 9,162 train / 952 val ~1,100 train / 16 val
+Training Time 2.473 hours 0.670 hours
+Training Epochs 50 100
+Batch Size 8 16
+Analysis: The significantly higher accuracy in Phase 2 (mAP50-95: 0.96 vs. 0.641) is attributable to: (a) the
+use of a larger model (YOLOv8 Small with 3.7× more parameters), (b) a controlled toy dataset with
+consistent lighting, backgrounds, and viewing angles, and (c) more training epochs (100 vs. 50). While
+Phase 2 results are promising for proof-of-concept validation, real-world deployment would require
+retraining on a diverse, real-world emergency vehicle dataset with varying conditions.
+8. System Diagrams (Phase 2)
+The following diagrams have been updated to reflect the Phase 2 architecture including emergency vehicle
+detection (YOLOv8 Small), signal override logic, IR sensor exit monitoring, and LED display alerts.
+8.1 Activity Diagram
+Shows the complete traffic control logic flow with the Phase 2 emergency priority branch, IR sensor exit loop, and
+dual-model detection fork.
+Activity Diagram — Traffic Control Logic Flow with Emergency Override
+8.2 Block Diagram
+Shows the system-level component architecture with the dual-model pipeline, emergency override module, IR
+sensors, and LED display.
+Block Diagram — System Architecture with Phase 2 Components
+8.3 Class Diagram
+Shows all system classes including the Phase 2 additions: EmergencyHandler, IRSensor, LEDDisplay, and
+dual-model YOLO_Detector.
+Class Diagram — System Components and Relationships (Phase 2)
+8.4 Use Case Diagram
+Shows all actors (Camera, Admin, Ambulance, IR Sensor) and use cases including Phase 2: detect emergency,
+display alert, override signal, monitor exit, resume normal cycle.
+Use Case Diagram — Actor-System Interactions (Phase 2)
+8.5 Sequence Diagram
+Shows the full message flow between components: detection loop (Nano + Small), emergency alt (alert →
+override →  IR poll →  resume), and normal operation (density →  timer →  signal).
+Sequence Diagram — Message Flow Between Components (Phase 2)
+8.6 Collaboration Diagram
+Shows the 15-step numbered message flow including emergency detection →  LED display →  override →  IR exit →
+resume normal.
+Collaboration Diagram — Component Interactions (Phase 2)
+8.7 Interaction Diagram
+Shows the software/hardware layer split with the Emergency Handler, IR Sensor, and LED Display interactions
+across both layers.
+Interaction Diagram — System Event Flow (Phase 2)
+8.8 Circuit Diagram
+Shows the ESP32-based hardware schematic with traffic signal LEDs (2 lanes), IR sensors for exit detection, I2C
+OLED display for emergency alerts, and transistor-driven LED arrays.
+Circuit Diagram — IoT Traffic Management System Hardware
+9. Conclusion & Future Scope
+9.1 Conclusion
+This project demonstrates a practical, cost-effective approach to smart traffic management using computer vision
+and IoT. The key achievements include:
+1. Successful vehicle detection and counting using YOLOv8 Nano with a mAP50-95 of 0.641 on real-world
+Indian vehicle datasets.
+2. Emergency vehicle detection using YOLOv8 Small achieving a mAP50-95 of 0.96 on a toy dataset, proving
+the concept of visual ambulance identification.
+3. Adaptive signal timing that dynamically adjusts green-phase duration based on traffic density, eliminating the
+inefficiency of fixed-timer systems.
+4. A complete web-based monitoring dashboard with live video feed, bounding box overlays, and real-time
+signal status.
+5. A modular, layered architecture designed for deployment on sub- ₹ 5,000 IoT hardware at each intersection.
+The dual-phase approach separates general traffic management from emergency handling, allowing each model
+to be independently optimized and updated. The system represents a significant step toward affordable,
+intelligent urban traffic management in Indian cities.
+9.2 Future Scope
+Area Description
+Real-World Emergency
+DatasetRetrain Phase 2 with a large-scale, real-world ambulance dataset with diverse lighting, weather, and
+angle conditions for production-grade accuracy.
+Multi-Lane SupportExtend the system to handle multi-lane intersections with per-lane vehicle counting and signal
+control.
+V2X CommunicationIntegrate Vehicle-to-Everything (V2X) protocols so emergency vehicles can communicate directly
+with the traffic system for faster response.
+Night & Weather
+RobustnessImplement thermal/IR camera fusion and data augmentation strategies for reliable detection in rain,
+fog, and low-light conditions.
+Cloud Analytics
+DashboardAdd historical traffic data logging and analytics for city-level traffic pattern analysis and
+optimization.
+Pedestrian Detection Extend detection models to include pedestrians and cyclists for comprehensive intersection safety.
+Multi-Intersection
+CoordinationImplement green-wave synchronization across consecutive intersections for smoother traffic flow
+along corridors.
+Edge Model OptimizationApply quantization (INT8) and pruning to YOLOv8 models for faster inference on Raspberry Pi
+without GPU.
+10. References
+1. Jocher, G., Chaurasia, A., & Qiu, J. (2023). Ultralytics YOLOv8. Available at:
+https://github.com/ultralytics/ultralytics
+1. Redmon, J., Divvala, S., Girshick, R., & Farhadi, A. (2016). You Only Look Once: Unified, Real-Time Object
+Detection. Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR), pp. 779–
+788.
+1. Roboflow. (2023). Roboflow: Computer Vision Tools for Developers. Available at: https://roboflow.com
+1. Sims, A. G., & Dobinson, K. W. (1980). The Sydney Coordinated Adaptive Traffic (SCATS) System –
+Philosophy and Benefits. IEEE Transactions on Vehicular Technology, 29(2), pp. 130–137.
+1. Google Research. (2023). Project Green Light: AI-Optimized Traffic Signals. Available at:
+https://sustainability.google/progress/projects/green-light/
+1. Lin, T.-Y., Maire, M., Belongie, S., et al. (2014). Microsoft COCO: Common Objects in Context. European
+Conference on Computer Vision (ECCV), pp. 740–755.
+1. Bochkovskiy, A., Wang, C.-Y., & Liao, H.-Y. M. (2020). YOLOv4: Optimal Speed and Accuracy of Object
+Detection. arXiv preprint arXiv:2004.10934.
+1. Raspberry Pi Foundation. (2023). Raspberry Pi 4 Model B Specifications. Available at:
+https://www.raspberrypi.com/products/raspberry-pi-4-model-b/
+1. FastAPI Documentation. (2023). FastAPI – Modern, Fast Web Framework for Python. Available at:
+https://fastapi.tiangolo.com
+1. OpenCV Team. (2023). OpenCV: Open Source Computer Vision Library. Available at: https://opencv.org
+Document prepared as part of the IoT-Enabled Smart Traffic Management System project using Computer Vision
+(YOLOv8).

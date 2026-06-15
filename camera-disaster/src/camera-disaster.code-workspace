@@ -1,0 +1,16 @@
+{
+	"folders": [
+		{
+			"path": ".."
+		},
+		{
+			"name": "esp",
+			"path": "C:/Users/HP/Documents/PlatformIO/Projects/esp"
+		},
+		{
+			"name": "traffic_esp",
+			"path": "C:/Users/HP/Documents/PlatformIO/Projects/traffic_esp"
+		}
+	],
+	"settings": {}
+}

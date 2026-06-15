@@ -1,0 +1,28 @@
+#include <Arduino.h>
+
+const int buzzerPin = 13;
+
+void setup() {
+    Serial.begin(115200);
+    pinMode(buzzerPin, OUTPUT);
+    Serial.println("Starting Buzzer Test...");
+}
+
+void loop() {
+    // --- Test 1: Simple ON/OFF (Best for Active Buzzers) ---
+    Serial.println("Testing Simple ON/OFF...");
+    digitalWrite(buzzerPin, HIGH); 
+    delay(500);
+    digitalWrite(buzzerPin, LOW);
+    delay(500);
+
+    // --- Test 2: PWM Tones (Required for Passive Buzzers) ---
+    Serial.println("Testing Tones...");
+    for(int freq = 500; freq < 3000; freq += 500) {
+        tone(buzzerPin, freq); // Generate sound at 'freq' Hz
+        delay(200);
+    }
+    noTone(buzzerPin); // Stop the sound
+    
+    delay(2000); // Wait 2 seconds before repeating
+}

@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Traffic Detection & Signal Control</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <style>
+    /* Video Feed */
+    #video-section {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      background: #000;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    #video-feed {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+
+    #cam-status {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: bold;
+    }
+
+    #cam-status.connected {
+      background: #1b5e20;
+      color: #a5d6a7;
+    }
+
+    #cam-status.disconnected {
+      background: #b71c1c;
+      color: #ef9a9a;
+    }
+
+    /* Emergency Alert Banner */
+    #emergency-banner {
+      display: none;
+      background: #cc0000;
+      color: #fff;
+      text-align: center;
+      padding: 12px 20px;
+      font-size: 20px;
+      font-weight: bold;
+      letter-spacing: 1px;
+      animation: flash 0.8s infinite alternate;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+
+    #emergency-banner.active {
+      display: block;
+    }
+
+    @keyframes flash {
+      from {
+        opacity: 1;
+      }
+
+      to {
+        opacity: 0.5;
+      }
+    }
+
+    /* Serial Status */
+    #serial-status {
+      text-align: center;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: bold;
+      border-radius: 4px;
+      margin-bottom: 10px;
+    }
+
+    #serial-status.connected {
+      background: #1b5e20;
+      color: #a5d6a7;
+    }
+
+    #serial-status.disconnected {
+      background: #b71c1c;
+      color: #ef9a9a;
+    }
+
+    /* Signals Row */
+    #signals-row {
+      display: flex;
+      gap: 16px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .signal-box {
+      background: #1a1a2e;
+      border-radius: 12px;
+      padding: 12px 18px;
+      text-align: center;
+      min-width: 100px;
+      transition: box-shadow 0.3s;
+    }
+
+    .signal-box.active-lane {
+      box-shadow: 0 0 12px 3px rgba(0, 204, 0, 0.5);
+    }
+
+    .signal-box h3 {
+      color: #ccc;
+      margin: 0 0 8px 0;
+      font-size: 14px;
+    }
+
+    .signal-box .light {
+      width: 35px;
+      height: 35px;
+      border-radius: 50%;
+      background: #444;
+      margin: 4px auto;
+    }
+
+    .signal-box .lane-label {
+      font-size: 11px;
+      color: #888;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+
+<body>
+  <h1>Live Traffic & Signal Control</h1>
+
+  <!-- Serial Connection Status -->
+  <div id="serial-status" class="disconnected">ESP32: Disconnected</div>
+
+  <!-- Emergency Alert Banner -->
+  <div id="emergency-banner">ALERT..! Emergency Vehicle Approaching</div>
+
+  <div id="container">
+    <div id="video-section">
+      <!-- Annotated MJPEG stream from Python backend -->
+      <img id="video-feed" src="/video_feed" alt="ESP32-CAM Feed" />
+      <div id="cam-status" class="disconnected">CAM: Offline</div>
+    </div>
+    <div id="sidebar">
+      <!-- 3 Signal Columns -->
+      <div id="signals-row">
+        <div class="signal-box" id="sig1-box">
+          <h3>Signal 1</h3>
+          <div id="sig1-red" class="light"></div>
+          <div id="sig1-yellow" class="light"></div>
+          <div id="sig1-green" class="light"></div>
+          <div class="sig-countdown" id="sig1-countdown" style="font-size:18px;color:white;margin-top:6px;"></div>
+          <div class="lane-label">Lane A</div>
+        </div>
+        <div class="signal-box" id="sig2-box">
+          <h3>Signal 2</h3>
+          <div id="sig2-red" class="light"></div>
+          <div id="sig2-yellow" class="light"></div>
+          <div id="sig2-green" class="light"></div>
+          <div class="sig-countdown" id="sig2-countdown" style="font-size:18px;color:white;margin-top:6px;"></div>
+          <div class="lane-label">Lane B (Camera)</div>
+        </div>
+        <div class="signal-box" id="sig3-box">
+          <h3>Signal 3</h3>
+          <div id="sig3-red" class="light"></div>
+          <div id="sig3-yellow" class="light"></div>
+          <div id="sig3-green" class="light"></div>
+          <div class="sig-countdown" id="sig3-countdown" style="font-size:18px;color:white;margin-top:6px;"></div>
+          <div class="lane-label">Lane C</div>
+        </div>
+      </div>
+
+      <div id="counts-section">
+        <h3>Vehicle Counts</h3>
+        <div id="counts">No vehicles detected.</div>
+        <div><strong>Total Vehicles: <span id="totalCount">0</span></strong></div>
+        <div id="density-info" style="color:#aaa; font-size:12px; margin-top:6px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Fetch signal status every 1 second
+    async function fetchStatus() {
+      try {
+        const res = await fetch('/signal_status');
+        const data = await res.json();
+
+        // Serial connection status
+        const serialEl = document.getElementById('serial-status');
+        if (data.serial_connected) {
+          serialEl.textContent = 'ESP32: Connected';
+          serialEl.className = 'connected';
+        } else {
+          serialEl.textContent = 'ESP32: Disconnected';
+          serialEl.className = 'disconnected';
+        }
+
+        // Camera status
+        const camEl = document.getElementById('cam-status');
+        if (data.camera_connected) {
+          camEl.textContent = 'CAM: Live';
+          camEl.className = 'connected';
+        } else {
+          camEl.textContent = 'CAM: Offline';
+          camEl.className = 'disconnected';
+        }
+
+        // Update all 3 signals with countdown on active lane
+        const cd = data.countdown || 0;
+        const cdText = (cd === 999) ? '...' : cd + 's';
+        
+        const isA = (data.current_lane === 'A');
+        const isB = (data.current_lane === 'B' || data.current_lane === 'EMG');
+        const isC = (data.current_lane === 'C');
+        const isWarn = (data.current_lane === 'EMG_WARN');
+
+        updateSignalBox('sig1', data.signal_1.color, isA || isWarn, (isA || isWarn) ? cdText : '');
+        updateSignalBox('sig2', data.signal_2.color, isB, isB ? cdText : '');
+        updateSignalBox('sig3', data.signal_3.color, isC || isWarn, (isC || isWarn) ? cdText : '');
+
+        // Vehicle counts
+        const total = Object.values(data.vehicle_counts).reduce((a, b) => a + b, 0);
+        updateCountsUI(data.vehicle_counts, total);
+
+        // Density info
+        document.getElementById('density-info').textContent =
+          'Lane B Density Time: ' + data.last_density + 's';
+
+        // Emergency banner
+        const banner = document.getElementById('emergency-banner');
+        if (data.emergency_active) {
+          banner.textContent = data.emergency_message;
+          banner.classList.add('active');
+        } else {
+          banner.classList.remove('active');
+        }
+
+      } catch (error) {
+        console.error("Error fetching status:", error);
+      }
+    }
+
+    // --- UI Update Functions ---
+
+    function updateSignalBox(prefix, color, isActive, countdown) {
+      document.getElementById(prefix + '-red').style.background = '#444';
+      document.getElementById(prefix + '-yellow').style.background = '#444';
+      document.getElementById(prefix + '-green').style.background = '#444';
+
+      if (color === 'Red') {
+        document.getElementById(prefix + '-red').style.background = '#ff0000';
+      } else if (color === 'Yellow') {
+        document.getElementById(prefix + '-yellow').style.background = '#ffff00';
+      } else if (color === 'Green') {
+        document.getElementById(prefix + '-green').style.background = '#00cc00';
+      } else if (color === 'pre_green') {
+        // UK Style: Red + Yellow together before Green
+        document.getElementById(prefix + '-red').style.background = '#ff0000';
+        document.getElementById(prefix + '-yellow').style.background = '#ffff00';
+      }
+
+      const box = document.getElementById(prefix + '-box');
+      if (isActive) {
+        box.classList.add('active-lane');
+      } else {
+        box.classList.remove('active-lane');
+      }
+
+      // Show countdown on active signal
+      document.getElementById(prefix + '-countdown').innerText = countdown || '';
+    }
+    function updateCountsUI(counts, total) {
+      document.getElementById('totalCount').innerText = total;
+      const countsDiv = document.getElementById('counts');
+      let html = '';
+      if (Object.keys(counts).length === 0) {
+        html = 'No vehicles detected.';
+      } else {
+        if (counts['Emergency Vehicle']) {
+          html += '<span style="color:#ff4444;font-weight:bold;">Emergency Vehicle: ' + counts['Emergency Vehicle'] + '</span><br/>';
+        }
+        html += 'Vehicles Detected: ' + total;
+      }
+      countsDiv.innerHTML = html;
+    }
+
+    // --- Start ---
+    setInterval(fetchStatus, 1000);
+
+  </script>
+</body>
+
+</html>
